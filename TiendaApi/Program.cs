@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.Data.SqlClient;
 using NLog.Web;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
@@ -31,6 +33,7 @@ public partial class Program
         // ============================
 
         builder.Services.AddControllers();
+        builder.Services.AddProblemDetails();
 
         // ============================
         // CONFIGURACION JSON
@@ -107,6 +110,33 @@ public partial class Program
         // ============================
 
         var app = builder.Build();
+
+        app.UseExceptionHandler(exceptionHandlerApp =>
+        {
+            exceptionHandlerApp.Run(async context =>
+            {
+                var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
+                var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
+
+                if (exception is SqlException || exception is TimeoutException)
+                {
+                    logger.LogWarning(exception, "La base de datos no respondió a tiempo.");
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    await context.Response.WriteAsJsonAsync(new
+                    {
+                        message = "La base de datos no está disponible temporalmente."
+                    });
+                    return;
+                }
+
+                logger.LogError(exception, "Error no controlado en la API.");
+                context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    message = "Se produjo un error interno en la API."
+                });
+            });
+        });
 
         // ============================
         // MIDDLEWARE
